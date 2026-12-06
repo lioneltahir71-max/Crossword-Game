@@ -136,7 +136,7 @@ class _LoaderDotsState extends State<LoaderDots> with SingleTickerProviderStateM
         builder: (_, __) => Row(
           mainAxisSize: MainAxisSize.min,
           children: List.generate(3, (i) {
-            final y = -12 * math.max(0, math.sin((_c.value - i * .15) * math.pi * 2));
+            final y = -12.0 * math.max(0.0, math.sin((_c.value - i * .15) * math.pi * 2));
             return Transform.translate(
               offset: Offset(0, y),
               child: Container(margin: const EdgeInsets.symmetric(horizontal: 5), width: 16, height: 16, decoration: const BoxDecoration(color: C.gold, shape: BoxShape.circle, boxShadow: [BoxShadow(color: C.btnShadow, offset: Offset(0, 3))])),
