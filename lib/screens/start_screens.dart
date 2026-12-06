@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../data/game_data.dart';
 import '../services/audio_service.dart';
 import '../state/app_state.dart';
 import '../ui/nav.dart';
@@ -21,6 +22,19 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  bool _cached = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_cached) return;
+    _cached = true;
+    // Warm up all friend photos + big art so popups never wait for decoding.
+    for (final a in [Img.armaan, Img.bgGame, Img.wand, Img.star, ...kQuestions.map((q) => q.pfpAsset)]) {
+      precacheImage(AssetImage(a), context);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -413,48 +427,69 @@ class TutorialScreen extends StatefulWidget {
 }
 
 class _TutorialScreenState extends State<TutorialScreen> {
-  static const steps = ['Tap a crossword word', 'Read the question', 'Guess which friend asked it', 'Type their name', 'Stuck? Use the magic wand!'];
+  static const steps = [
+    ('Tap a crossword word', 'The selected word turns gold, the active box turns red.'),
+    ('Read the question', '“Who in your friend circle knows you the best?”'),
+    ('Guess which friend asked it', 'Guess the FRIEND, not the answer!'),
+    ('Type their name', 'Use the green keyboard. Correct name = +100 points!'),
+    ('Stuck? Tap the magic wand', 'Answer the friend’s question in your own words → 1 letter of the name is revealed.'),
+    ('Hint rules', '1 hint per question • 11 hints in total. Use them wisely!'),
+  ];
   int _step = 0;
   int _typed = 0;
-  Timer? _t;
-  final List<Timer> _sub = [];
+  bool _revealed = false;
+  final List<Timer> _anim = [];
 
   @override
   void initState() {
     super.initState();
     AudioService.instance.play(Music.game);
-    _run();
+    _enter();
   }
 
-  void _run() {
-    _t?.cancel();
-    for (final s in _sub) {
-      s.cancel();
+  void _clear() {
+    for (final t in _anim) {
+      t.cancel();
     }
-    _sub.clear();
-    setState(() => _typed = 0);
+    _anim.clear();
+  }
+
+  /// Plays the small demo animation for the current step (no auto-advance).
+  void _enter() {
+    _clear();
+    setState(() {
+      _typed = 0;
+      _revealed = false;
+    });
     if (_step == 3) {
       for (var i = 1; i <= 4; i++) {
-        _sub.add(Timer(Duration(milliseconds: 350 * i), () {
+        _anim.add(Timer(Duration(milliseconds: 450 * i), () {
           if (!mounted) return;
           setState(() => _typed = i);
           AudioService.instance.sfx(i == 4 ? 'correct' : 'key');
         }));
       }
     }
-    _t = Timer(Duration(milliseconds: _step == 3 ? 2600 : 2100), () {
-      if (!mounted) return;
-      setState(() => _step = (_step + 1) % steps.length);
-      _run();
-    });
+    if (_step == 4 || _step == 5) {
+      _anim.add(Timer(const Duration(milliseconds: 900), () {
+        if (!mounted) return;
+        setState(() => _revealed = true);
+        AudioService.instance.sfx('magic');
+      }));
+    }
+  }
+
+  void _go(int d) {
+    final n = _step + d;
+    if (n < 0) return;
+    if (n >= steps.length) return _finish();
+    setState(() => _step = n);
+    _enter();
   }
 
   @override
   void dispose() {
-    _t?.cancel();
-    for (final s in _sub) {
-      s.cancel();
-    }
+    _clear();
     super.dispose();
   }
 
@@ -468,6 +503,8 @@ class _TutorialScreenState extends State<TutorialScreen> {
   @override
   Widget build(BuildContext context) {
     final f = sc(context);
+    final last = _step == steps.length - 1;
+    final (title, sub) = steps[_step];
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -479,24 +516,27 @@ class _TutorialScreenState extends State<TutorialScreen> {
           particles: false,
           child: SafeArea(
             child: Column(children: [
-              SizedBox(height: 20 * f),
-              OutlinedText('HOW TO PLAY', size: 34 * f),
+              SizedBox(height: 14 * f),
+              Row(children: [
+                const SizedBox(width: 16),
+                Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: OutlinedText('HOW TO PLAY', size: 32 * f))),
+                GameButton('SKIP', style: BtnStyle.ghost, fontSize: 16, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), onTap: _finish),
+                const SizedBox(width: 16),
+              ]),
               Expanded(
                 child: Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                     child: Panel(
                       padding: const EdgeInsets.fromLTRB(16, 22, 16, 20),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        _MiniBoard(step: _step, typed: _typed),
+                        _MiniBoard(step: _step, typed: _typed, revealed: _revealed),
+                        if (_step >= 4) ...[const SizedBox(height: 10), _HintDemo(step: _step, revealed: _revealed)],
                         const SizedBox(height: 14),
-                        SizedBox(
-                          height: 74,
-                          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                            Text('${_step + 1}. ${steps[_step]}', textAlign: TextAlign.center, style: game(23 * f, color: C.brown)),
-                            if (_step == 1) Text('“Who in your friend circle knows you the best?”', textAlign: TextAlign.center, style: body(14, color: const Color(0xFF5A2A06))),
-                          ]),
-                        ),
+                        Text('${_step + 1}. $title', textAlign: TextAlign.center, style: game(23 * f, color: C.brown)),
+                        const SizedBox(height: 6),
+                        Text(sub, textAlign: TextAlign.center, style: body(15 * f, color: const Color(0xFF5A2A06))),
+                        const SizedBox(height: 12),
                         Row(mainAxisAlignment: MainAxisAlignment.center, children: List.generate(steps.length, (i) => AnimatedContainer(duration: const Duration(milliseconds: 250), margin: const EdgeInsets.all(4), width: i == _step ? 15 : 11, height: i == _step ? 15 : 11, decoration: BoxDecoration(shape: BoxShape.circle, color: i == _step ? C.orange : const Color(0xFFD9B675))))),
                         const SizedBox(height: 12),
                         Transform.rotate(
@@ -504,7 +544,7 @@ class _TutorialScreenState extends State<TutorialScreen> {
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
                             decoration: BoxDecoration(color: C.red, borderRadius: BorderRadius.circular(14), boxShadow: const [BoxShadow(color: Color(0xFF7A120C), offset: Offset(0, 4))]),
-                            child: Text('Guess the friend, not the answer!', textAlign: TextAlign.center, style: game(19 * f)),
+                            child: Text('Guess the friend, not the answer!', textAlign: TextAlign.center, style: game(18 * f)),
                           ),
                         ),
                       ]),
@@ -513,11 +553,14 @@ class _TutorialScreenState extends State<TutorialScreen> {
                 ),
               ),
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                GameButton('SKIP', style: BtnStyle.ghost, fontSize: 18, onTap: _finish),
+                Opacity(
+                  opacity: _step > 0 ? 1 : .4,
+                  child: GameButton('BACK', style: BtnStyle.green, fontSize: 22 * f, onTap: _step > 0 ? () => _go(-1) : null),
+                ),
                 const SizedBox(width: 14),
-                GameButton("LET'S PLAY", fontSize: 26 * f, onTap: _finish),
+                GameButton(last ? "LET'S PLAY" : 'NEXT', fontSize: 26 * f, onTap: () => _go(1)),
               ]),
-              SizedBox(height: 28 * f),
+              SizedBox(height: 26 * f),
             ]),
           ),
         ),
@@ -526,10 +569,45 @@ class _TutorialScreenState extends State<TutorialScreen> {
   }
 }
 
+/// Mini picture of the hint popup + rule badge used in tutorial steps 5-6.
+class _HintDemo extends StatelessWidget {
+  final int step;
+  final bool revealed;
+  const _HintDemo({required this.step, required this.revealed});
+  @override
+  Widget build(BuildContext context) {
+    if (step == 5) {
+      return Wrap(alignment: WrapAlignment.center, spacing: 4, runSpacing: 4, children: [
+        for (var i = 0; i < 11; i++)
+          AnimatedOpacity(
+            duration: Duration(milliseconds: 200 + i * 60),
+            opacity: revealed ? 1 : .25,
+            child: Image.asset(Img.wand, width: 26),
+          ),
+      ]);
+    }
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: const Color(0xFFFFE9B5), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE0A84A), width: 2)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Image.asset(Img.wand, width: 38),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('NEED A LITTLE MAGIC?', style: game(14, color: C.brown)),
+            Text(revealed ? 'Answered ✓  →  letter unlocked!' : 'Type your answer → UNLOCK HINT', style: body(12, color: const Color(0xFF5A2A06))),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
 class _MiniBoard extends StatelessWidget {
   final int step;
   final int typed;
-  const _MiniBoard({required this.step, required this.typed});
+  final bool revealed;
+  const _MiniBoard({required this.step, required this.typed, this.revealed = false});
 
   @override
   Widget build(BuildContext context) {
@@ -565,7 +643,7 @@ class _MiniBoard extends StatelessWidget {
               final inAcross = ai >= 0;
               var letter = '';
               if (step == 3 && inAcross && ai < typed) letter = letters[ai];
-              if (step == 4 && ai == 3) letter = 'A';
+              if (step >= 4 && ai == 3 && revealed) letter = 'A';
               final st = done && inAcross
                   ? _St.ok
                   : inAcross && ((step >= 1 && step <= 3 && ai == (step == 3 ? typed.clamp(0, 3) : 0)) || (step == 0 && ai == 0))
@@ -573,7 +651,7 @@ class _MiniBoard extends StatelessWidget {
                       : inAcross
                           ? _St.sel
                           : _St.empty;
-              return _MiniTile(size: t, letter: letter, st: st, hint: step == 4 && ai == 3);
+              return _MiniTile(size: t, letter: letter, st: st, hint: step >= 4 && ai == 3 && revealed);
             }),
           ),
         AnimatedPositioned(
@@ -581,7 +659,7 @@ class _MiniBoard extends StatelessWidget {
           curve: Curves.easeOutBack,
           left: pointer.dx,
           top: pointer.dy,
-          child: step == 4 ? Image.asset(Img.wand, width: 54) : const _Pointer(),
+          child: step >= 4 ? Image.asset(Img.wand, width: 54) : const _Pointer(),
         ),
       ]),
     );

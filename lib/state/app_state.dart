@@ -363,8 +363,12 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------- Hints ----------------
+  /// Rule: exactly ONE hint per question (11 in total).
+  bool hintUsed(int id) => session.hints.any((h) => h.questionId == id);
+  int get hintsLeft => kQuestions.length - session.hints.length;
+
   List<String> eligibleHintCells(int id) {
-    if (isSolved(id)) return const [];
+    if (isSolved(id) || hintUsed(id)) return const [];
     return cw.words[id]!.cells.where((k) => !locked(k) && session.entries[k] != cw.cells[k]!.ch).toList();
   }
 

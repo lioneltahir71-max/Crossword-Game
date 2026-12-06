@@ -73,6 +73,10 @@ void main() {
       expect(s.session.hints.single.answer, 'Meri personal answer 😅');
       expect(s.session.hints.single.friend, 'Maheen');
       expect(s.session.hinted.length, 1);
+      // only one hint per question
+      expect(s.eligibleHintCells(6), isEmpty);
+      expect(s.useHint('second try'), isNull);
+      expect(s.hintsLeft, 10);
     });
 
     test('solving everything completes the game with 1100', () {

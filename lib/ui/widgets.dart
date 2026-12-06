@@ -300,7 +300,7 @@ class FriendAvatar extends StatelessWidget {
         size: size,
         child: Image.asset(asset,
             fit: BoxFit.cover,
-            cacheWidth: (size * 3).round(),
+            gaplessPlayback: true,
             errorBuilder: (_, __, ___) => Container(
                   decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF7C4DFF), Color(0xFF4527A0)])),
                   alignment: Alignment.center,

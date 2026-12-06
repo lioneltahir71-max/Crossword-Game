@@ -48,6 +48,13 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin, 
       s.session.cur = s.nextFree(s.session.sel, 0);
     }
     AudioService.instance.play(Music.game);
+    // Decode every friend's photo up front so the reveal popup shows it instantly.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final q in kQuestions) {
+        precacheImage(AssetImage(q.pfpAsset), context);
+      }
+    });
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_appActive && !_popupOpen && !_victory && !s.session.completed) {
         s.session.time += 1;
@@ -207,12 +214,18 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin, 
   Future<void> _openHint() async {
     if (_busy || _victory) return;
     if (s.eligibleHintCells(s.session.sel).isEmpty) {
-      showSuccessToast(context, 'NO HINTS HERE', 'Pick an unsolved word first.', success: false);
+      if (s.isSolved(s.session.sel)) {
+        showSuccessToast(context, 'ALREADY SOLVED', 'Pick an unsolved question for a hint.', success: false);
+      } else if (s.hintUsed(s.session.sel)) {
+        showSuccessToast(context, 'HINT ALREADY USED', 'Only 1 hint per question.\nTry another question!', success: false);
+      } else {
+        showSuccessToast(context, 'NO HINTS HERE', 'All letters are already filled.', success: false);
+      }
       return;
     }
     _popupOpen = true;
     final q = questionById(s.session.sel);
-    final answer = await showGamePopup<String>(context, (ctx) => _HintPopup(question: q.text));
+    final answer = await showGamePopup<String>(context, (ctx) => _HintPopup(question: q.text, hintsLeft: s.hintsLeft));
     _popupOpen = false;
     if (answer == null || answer.trim().isEmpty || !mounted) return;
     final res = s.useHint(answer);
@@ -274,7 +287,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin, 
             listenable: s,
             builder: (context, _) => Stack(children: [
               Column(children: [
-                _TopBar(onMenu: _openPause, onHint: _openHint, hintEnabled: s.eligibleHintCells(s.session.sel).isNotEmpty, solved: s.session.solved.length, score: s.session.score),
+                _TopBar(onMenu: _openPause, onHint: _openHint, hintEnabled: s.eligibleHintCells(s.session.sel).isNotEmpty, hintUsedHere: s.hintUsed(s.session.sel), hintsLeft: s.hintsLeft, solved: s.session.solved.length, score: s.session.score),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
@@ -354,9 +367,9 @@ class _FloatLabel {
 // ------------------------------------------------------------- top bar
 class _TopBar extends StatelessWidget {
   final VoidCallback onMenu, onHint;
-  final bool hintEnabled;
-  final int solved, score;
-  const _TopBar({required this.onMenu, required this.onHint, required this.hintEnabled, required this.solved, required this.score});
+  final bool hintEnabled, hintUsedHere;
+  final int solved, score, hintsLeft;
+  const _TopBar({required this.onMenu, required this.onHint, required this.hintEnabled, required this.hintUsedHere, required this.hintsLeft, required this.solved, required this.score});
 
   @override
   Widget build(BuildContext context) {
@@ -374,14 +387,7 @@ class _TopBar extends StatelessWidget {
         Row(children: [
           SquareButton(semantic: 'Pause menu', size: 56, icon: glyph('menu'), onTap: onMenu),
           const SizedBox(width: 14),
-          Semantics(
-            button: true,
-            label: 'Magic hint wand',
-            child: GestureDetector(
-              onTap: onHint,
-              child: Opacity(opacity: hintEnabled ? 1 : .45, child: Image.asset(Img.wand, width: 66, height: 66)),
-            ),
-          ),
+          _HintWand(onTap: onHint, enabled: hintEnabled, usedHere: hintUsedHere, left: hintsLeft),
           const Spacer(),
           Padding(
             padding: const EdgeInsets.only(right: 16),
@@ -397,6 +403,88 @@ class _TopBar extends StatelessWidget {
           ),
         ]),
       ]),
+    );
+  }
+}
+
+/// Highlighted magic-wand hint button: glowing pulse, "HINT" label and a
+/// badge with hints left (1 per question, 11 total).
+class _HintWand extends StatefulWidget {
+  final VoidCallback onTap;
+  final bool enabled, usedHere;
+  final int left;
+  const _HintWand({required this.onTap, required this.enabled, required this.usedHere, required this.left});
+  @override
+  State<_HintWand> createState() => _HintWandState();
+}
+
+class _HintWandState extends State<_HintWand> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.enabled;
+    return Semantics(
+      button: true,
+      label: 'Magic hint wand, ${widget.left} hints left',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, __) {
+            final v = on ? Curves.easeInOut.transform(_c.value) : 0.0;
+            return SizedBox(
+              width: 84,
+              height: 66,
+              child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+                if (on)
+                  Container(
+                    width: 58 + 10 * v,
+                    height: 58 + 10 * v,
+                    decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: const Color(0xFFFFE27A).withOpacity(.35 + .35 * v), blurRadius: 14 + 10 * v, spreadRadius: 2 + 4 * v)]),
+                  ),
+                Positioned(
+                  top: -4,
+                  child: Transform.rotate(
+                    angle: on ? (v - .5) * .25 : 0,
+                    child: Opacity(opacity: on ? 1 : .45, child: Image.asset(Img.wand, width: 58, height: 58)),
+                  ),
+                ),
+                Positioned(
+                  bottom: -6,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(8, 1, 8, 2),
+                    decoration: BoxDecoration(
+                      color: on ? const Color(0xFFE8433A) : const Color(0xFF6B6B6B),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.white, width: 1.5),
+                      boxShadow: const [BoxShadow(color: Colors.black38, offset: Offset(0, 2))],
+                    ),
+                    child: Text(widget.usedHere ? 'USED' : 'HINT', style: game(12)),
+                  ),
+                ),
+                Positioned(
+                  right: 2,
+                  top: -6,
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: C.deep, border: Border.all(color: C.gold, width: 2)),
+                    child: Text('${widget.left}', style: game(12, color: C.gold)),
+                  ),
+                ),
+              ]),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -530,7 +618,8 @@ class _QuestionBox extends StatelessWidget {
 // ------------------------------------------------------------- hint popup
 class _HintPopup extends StatefulWidget {
   final String question;
-  const _HintPopup({required this.question});
+  final int hintsLeft;
+  const _HintPopup({required this.question, required this.hintsLeft});
   @override
   State<_HintPopup> createState() => _HintPopupState();
 }
@@ -556,6 +645,12 @@ class _HintPopupState extends State<_HintPopup> {
           _QuestionBox(widget.question),
           const SizedBox(height: 8),
           Text('Answer the question to unlock a letter!', textAlign: TextAlign.center, style: body(14, color: const Color(0xFF8A5A2A))),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 3, 10, 4),
+            decoration: BoxDecoration(color: C.deep, borderRadius: BorderRadius.circular(10)),
+            child: Text('1 hint per question  •  ${widget.hintsLeft} of 11 left', style: body(12, color: C.gold)),
+          ),
           const SizedBox(height: 8),
           ParchmentField(controller: _c, hint: 'Type your answer...', minLines: 3, maxLines: 5, onChanged: (_) => setState(() {})),
           const SizedBox(height: 14),
